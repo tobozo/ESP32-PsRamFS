@@ -181,7 +181,7 @@ struct dirent *pfs_readdir(pfs_dir_t *dir);
 void pfs_closedir(pfs_dir_t *dir);
 void pfs_rewinddir(pfs_dir_t *dir);
 int pfs_dir_add_item(int dir_id, struct dirent *item);
-int pfs_dir_remove_item(int dir_id, int item_id);
+int pfs_dir_remove_item(int dir_id, int item_id, unsigned char d_type);
 int pfs_dir_free_items(int dir_id);
 
 void pfs_free();
@@ -205,6 +205,25 @@ int vfs_pfs_closedir(DIR *pdir);
 esp_err_t esp_vfs_pfs_register(const esp_vfs_pfs_conf_t *conf);
 esp_err_t esp_vfs_pfs_format(const char *partition_label);
 esp_err_t esp_vfs_pfs_unregister(const char *base_path);
+
+
+static bool pfs_path_equals(const char *raw, const char *stored) {
+  if (!raw || !stored) return false;
+  size_t r = 0, s = 0;
+  while (raw[r] != '\0' && stored[s] != '\0') {
+    if (raw[r] != stored[s]) return false;
+    char c = raw[r];
+    r++;
+    s++;
+    if (c == '/') {
+      while (raw[r] == '/') r++; // Skip consecutive slashes in input
+    }
+  }
+  // Ignore trailing slashes on raw input (unless root "/")
+  while (r > 1 && raw[r] == '/') r++;
+  return (raw[r] == '\0' && stored[s] == '\0');
+}
+
 
 static char *pfs_basename(char *path) {
   // based on gnu_basename()
@@ -505,7 +524,7 @@ int pfs_find_file(const char *path) {
     for (int i = 0; i < pfs_max_items; i++) {
       if (pfs_files[i]->name == NULL)
         continue;
-      if (strcmp(path, pfs_files[i]->name) == 0) {
+      if (pfs_path_equals(path, pfs_files[i]->name)) {
         return i;
       }
     }
@@ -518,7 +537,7 @@ int pfs_find_dir(const char *path) {
     for (int i = 0; i < pfs_max_items; i++) {
       if (pfs_dirs[i]->name == NULL)
         continue;
-      if (strcmp(path, pfs_dirs[i]->name) == 0) {
+      if (pfs_path_equals(path, pfs_dirs[i]->name)) {
         return i;
       }
     }
@@ -560,7 +579,6 @@ int pfs_stat(const char *path, struct stat *stat_) {
   if (file_id > -1) {
     stat_->st_size = pfs_files[file_id]->size;
     stat_->st_mode = S_IRWXU | S_IRWXG | S_IRWXO | S_IFREG;
-    stat_->st_mode = S_IFREG;
     ESP_LOGV(TAG, "stating for DT_REG(%s) success (size=%d)", path,
              pfs_files[file_id]->size);
     return 0;
@@ -572,7 +590,6 @@ int pfs_stat(const char *path, struct stat *stat_) {
   if (dir_id > -1) {
     stat_->st_size = 0;
     stat_->st_mode = S_IRWXU | S_IRWXG | S_IRWXO | S_IFDIR;
-    stat_->st_mode = S_IFDIR;
     ESP_LOGV(TAG, "stating for DT_DIR(%s) success", path);
     return 0;
   } else {
@@ -646,6 +663,7 @@ int pfs_flags_conv(int m) {
 }
 
 pfs_file_t *pfs_fopen(const char *path, int flags, int fmode) {
+
   if (path == NULL) {
     ESP_LOGE(TAG, "Invalid path");
     return NULL;
@@ -718,7 +736,7 @@ pfs_file_t *pfs_fopen(const char *path, int flags, int fmode) {
       ESP_LOGE(TAG, "alloc fail!");
       return NULL;
     }
-  
+
     memcpy(pfs_files[fileslot]->name, path, pathlen + 1);
     pfs_files[fileslot]->index = 0; // default truncate
     pfs_files[fileslot]->size = 0;
@@ -727,8 +745,7 @@ pfs_file_t *pfs_fopen(const char *path, int flags, int fmode) {
     ESP_LOGD(TAG, "file created: %s (mode: %s, flags: 0x%08x)", path, mode,
              newflags);
 
-    int dir_id =
-        pfs_mkdirp(path); // create recurs dir if needed, return parent dir
+    int dir_id = pfs_mkdirp(path); // create recurs dir if needed, return parent dir
 
     if (dir_id > -1) {
       // add this file to its directory's items list
@@ -750,7 +767,8 @@ pfs_file_t *pfs_fopen(const char *path, int flags, int fmode) {
 
     return pfs_files[fileslot];
   }
-  ESP_LOGE(TAG, "can't open: %s (mode %s)", path, mode);
+
+  // 'path' is invalid file or is a directory
   return NULL;
 }
 
@@ -973,7 +991,7 @@ int pfs_unlink(const char *path) {
     int dir_id = pfs_files[file_id]->dir_id;
     if (dir_id > -1) {
       ESP_LOGD(TAG, "Removing item from folder #%d", dir_id);
-      int new_items_count = pfs_dir_remove_item(dir_id, file_id);
+      int new_items_count = pfs_dir_remove_item(dir_id, file_id, DT_REG);
       ESP_LOGD(TAG, "New folder items count: %d", new_items_count);
     } else {
       ESP_LOGE(TAG, "File %s isn't linked to a directory :-(", path);
@@ -1048,49 +1066,144 @@ void pfs_clean_files() {
 }
 
 int pfs_rename(const char *from, const char *to) {
-  int file_id = pfs_find_file(to);
-  if (file_id > -1) {
-    // destination file already exists, unlink first ?
-    return -1;
-  }
-  file_id = pfs_find_file(from);
+  int   file_id = pfs_find_file(from);
   if (file_id > -1) {
     ESP_LOGD(TAG, "Renaming file #%d from '%s' to '%s'", file_id, from, to);
-    free(pfs_files[file_id]->name);
-    pfs_files[file_id]->name = (char *)pfs_malloc(strlen(to) + 1);
-    if (pfs_files[file_id]->name == NULL) {
+
+    // 1. Allocate and assign the new full path
+    char *new_name = (char *)pfs_malloc(strlen(to) + 1);
+    if (new_name == NULL) {
       ESP_LOGE(TAG, "alloc fail!");
       return -1;
     }
-    memcpy(pfs_files[file_id]->name, to, strlen(to) + 1);
+    memcpy(new_name, to, strlen(to) + 1);
+    free(pfs_files[file_id]->name);
+    pfs_files[file_id]->name = new_name;
+
+    // 2. Remove the file entry from its old directory
+    int old_dir_id = pfs_files[file_id]->dir_id;
+    if (old_dir_id > -1) {
+      pfs_dir_remove_item(old_dir_id, file_id, DT_REG);
+    }
+
+    // 3. Resolve (or create) the destination directory and attach the item
+    int new_dir_id = pfs_mkdirp(to);
+    if (new_dir_id > -1) {
+      struct dirent *item = (struct dirent *)pfs_calloc(1, sizeof(struct dirent));
+      if (item != NULL) {
+        item->d_ino = file_id;
+        snprintf(item->d_name, 256, "%s", pfs_basename((char *)to));
+        item->d_type = DT_REG;
+
+        if (pfs_dir_add_item(new_dir_id, item) < 0) {
+          ESP_LOGE(TAG, "Can't assign %s to dir #%d", to, new_dir_id);
+          free(item);
+          pfs_files[file_id]->dir_id = -1;
+          return -1;
+        }
+        pfs_files[file_id]->dir_id = new_dir_id;
+      }
+    } else {
+      ESP_LOGE(TAG, "Can't resolve target directory for %s", to);
+      pfs_files[file_id]->dir_id = -1;
+      return -1;
+    }
+
     return 0;
   }
 
-  int dir_id = pfs_find_dir(to);
-  if (dir_id > -1) {
-    // destination dir already exists, unlink first ?
-    return -1;
-  }
 
-  dir_id = pfs_find_dir(from);
+  int dir_id = pfs_find_dir(from);
   if (dir_id > -1) {
+    // 1. Refuse renaming root or moving a folder into its own subfolder
+    if (dir_id == 0 || (strcmp(from, "/") == 0)) {
+      ESP_LOGE(TAG, "Cannot rename root directory");
+      return -1;
+    }
+    size_t from_len = strlen(from);
+    if (strncmp(to, from, from_len) == 0 && to[from_len] == '/') {
+      ESP_LOGE(TAG, "Cannot move directory '%s' inside itself ('%s')", from, to);
+      return -1;
+    }
+
     pfs_dir_t *dir = pfs_dirs[dir_id];
-    free(dir->name);
-    dir->name = (char *)pfs_malloc(strlen(to) + 1);
-    if (dir->name == NULL) {
+
+    // 2. Ensure destination parent directory exists
+    int new_parent_id = pfs_mkdirp(to);
+    if (new_parent_id < 0) {
+      ESP_LOGE(TAG, "Can't resolve target parent directory for '%s'", to);
+      return -1;
+    }
+
+    // 3. Allocate the new directory path before mutating anything
+    size_t to_len = strlen(to);
+    char *new_dir_name = (char *)pfs_malloc(to_len + 1);
+    if (new_dir_name == NULL) {
       ESP_LOGE(TAG, "alloc fail!");
       return -1;
     }
-    memcpy(dir->name, to, strlen(to) + 1);
+    memcpy(new_dir_name, to, to_len + 1);
 
-    for (int i = 0; i < dir->parent_dir->itemscount; i++) {
-      if (dir->parent_dir->items[i]->d_ino == dir_id) {
-        // ESP_LOGD(TAG, "Renaming dir #%d / from '%s' to '%s'", dir_id,
-        // dir->parent_dir->items[i]->d_name, pfs_basename((char*)to );
-        snprintf(dir->parent_dir->items[i]->d_name, 256, "%s",
-                 pfs_basename((char *)to));
+    // 4. Detach from old parent and attach to new parent
+    if (dir->parent_dir != NULL) {
+      pfs_dir_remove_item(dir->parent_dir->dir_id, dir_id, DT_DIR);
+    }
+
+    struct dirent *item = (struct dirent *)pfs_calloc(1, sizeof(struct dirent));
+    if (item == NULL) {
+      free(new_dir_name);
+      ESP_LOGE(TAG, "alloc fail for dirent!");
+      return -1;
+    }
+    item->d_ino = dir_id;
+    item->d_type = DT_DIR;
+    snprintf(item->d_name, 256, "%s", pfs_basename((char *)to));
+
+    if (pfs_dir_add_item(new_parent_id, item) < 0) {
+      free(item);
+      free(new_dir_name);
+      ESP_LOGE(TAG, "Can't attach '%s' to parent dir #%d", to, new_parent_id);
+      return -1;
+    }
+    dir->parent_dir = pfs_dirs[new_parent_id];
+
+    // 5. Update all descendant directories that start with "from/"
+    for (int i = 0; i < pfs_max_items; i++) {
+      if (i == dir_id || pfs_dirs[i]->name == NULL)
+        continue;
+      if (strncmp(pfs_dirs[i]->name, from, from_len) == 0 &&
+          pfs_dirs[i]->name[from_len] == '/') {
+        const char *suffix = pfs_dirs[i]->name + from_len; // includes leading '/'
+        size_t updated_len = to_len + strlen(suffix) + 1;
+        char *updated_path = (char *)pfs_malloc(updated_len);
+        if (updated_path != NULL) {
+          snprintf(updated_path, updated_len, "%s%s", to, suffix);
+          free(pfs_dirs[i]->name);
+          pfs_dirs[i]->name = updated_path;
+        }
       }
     }
+
+    // 6. Update all descendant files that start with "from/"
+    for (int i = 0; i < pfs_max_items; i++) {
+      if (pfs_files[i]->name == NULL)
+        continue;
+      if (strncmp(pfs_files[i]->name, from, from_len) == 0 &&
+          pfs_files[i]->name[from_len] == '/') {
+        const char *suffix = pfs_files[i]->name + from_len; // includes leading '/'
+        size_t updated_len = to_len + strlen(suffix) + 1;
+        char *updated_path = (char *)pfs_malloc(updated_len);
+        if (updated_path != NULL) {
+          snprintf(updated_path, updated_len, "%s%s", to, suffix);
+          free(pfs_files[i]->name);
+          pfs_files[i]->name = updated_path;
+        }
+      }
+    }
+
+    // 7. Commit the renamed directory's own name last (since `from` might alias `dir->name`)
+    free(dir->name);
+    dir->name = new_dir_name;
 
     return 0;
   }
@@ -1139,38 +1252,39 @@ int pfs_dir_add_item(int dir_id, struct dirent *item) {
   return itemscount;
 }
 
-int pfs_dir_remove_item(int dir_id, int item_id) {
-  if (pfs_dirs[dir_id] == NULL)
+int pfs_dir_remove_item(int dir_id, int item_id, unsigned char d_type) {
+  if (dir_id < 0 || dir_id >= pfs_max_items || pfs_dirs[dir_id] == NULL)
     return -1;
+
   pfs_dir_t *dir = pfs_dirs[dir_id];
-  ESP_LOGD(TAG, "Folder '%s' (#%d) claims %d items (looking for #%d)",
-           dir->name, dir_id, dir->itemscount, item_id);
+  ESP_LOGD(TAG, "Folder '%s' (#%d) claims %d items (looking for #%d, type=%d)",
+           dir->name, dir_id, dir->itemscount, item_id, d_type);
+
   for (int i = 0; i < dir->itemscount; i++) {
     if (dir->items[i] != NULL) {
-      if (dir->items[i]->d_ino == item_id) {
+      if (dir->items[i]->d_ino == item_id &&
+          dir->items[i]->d_type == d_type) {
         ESP_LOGD(TAG, "Removing item '%s' (#%d)", dir->items[i]->d_name,
                  item_id);
         free(dir->items[i]);
         dir->items[i] = NULL;
-        while (i < dir->itemscount) {
-          // ESP_LOGD(TAG, "Shifting %d to %d", i, i+1 );
-          dir->items[i] = dir->items[i + 1];
-          i++;
+
+        // Shift remaining pointers down safely without reading out of bounds
+        for (int j = i; j < dir->itemscount - 1; j++) {
+          dir->items[j] = dir->items[j + 1];
         }
+        dir->items[dir->itemscount - 1] = NULL;
         dir->itemscount--;
-        if (dir->pos > 0) {
+
+        if (dir->pos > i) {
           dir->pos--;
         }
         if (dir->itemscount == 0) {
           free(dir->items);
+          dir->items = NULL;
         }
         break;
-      } else {
-        ESP_LOGD(TAG, "Keeping item %s (#%d)", dir->items[i]->d_name, i);
       }
-    } else {
-      ESP_LOGW(TAG, "Skipping NULL dir item at index #%d (looking for #%d)", i,
-               item_id);
     }
   }
   return dir->itemscount;
@@ -1202,7 +1316,6 @@ int pfs_dir_free_items(int dir_id) {
 int pfs_mkdir(const char *path) {
   int dir_id = pfs_find_dir(path);
   if (dir_id > -1) {
-    // directory exists, no need to create
     return dir_id;
   }
 
@@ -1274,7 +1387,7 @@ int pfs_rmdir(const char *path) {
     return -1;
   }
   if (pfs_dirs[dir_id]->itemscount > 0) {
-    ESP_LOGE(TAG, "Directory %s is not empty", path);
+    ESP_LOGE(TAG, "Directory %s is not empty (%d item(s) remaining)", path, pfs_dirs[dir_id]->itemscount);
     return -1;
   }
   if (path[0] == '/' && path[1] == '\0') {
@@ -1282,7 +1395,7 @@ int pfs_rmdir(const char *path) {
     return -1;
   }
 
-  pfs_dir_remove_item(pfs_dirs[dir_id]->parent_dir->dir_id, dir_id);
+  pfs_dir_remove_item(pfs_dirs[dir_id]->parent_dir->dir_id, dir_id, DT_DIR);
   pfs_dir_free_items(dir_id);
 
   free(pfs_dirs[dir_id]->name);
@@ -1427,47 +1540,83 @@ int vfs_pfs_mkdir(const char *name, mode_t mode) {
 }
 
 DIR *vfs_pfs_opendir(const char *name) {
-  pfs_dir_t *tmp = pfs_opendir(name);
-  if (tmp == NULL) {
+  int file_id = pfs_find_file(name);
+  if (file_id > -1) {
+    ESP_LOGW(TAG, "Can't opendir(%s): a file exists with that name", name);
+    return NULL;
+  }
+
+  int dir_id = pfs_find_dir(name);
+  if (dir_id < 0) {
     ESP_LOGD(TAG, "Can't open dir %s", name);
     return NULL;
-  } else {
-    tmp->pos = 0;
-    ESP_LOGV(TAG, "Opening dir '%s' (#%d, %d items)", tmp->name, tmp->dir_id,
-             tmp->itemscount);
   }
-  return (DIR *)tmp;
+
+  vfs_pfs_dir_handle_t *handle =
+      (vfs_pfs_dir_handle_t *)pfs_calloc(1, sizeof(vfs_pfs_dir_handle_t));
+  if (handle == NULL) {
+    ESP_LOGE(TAG, "OOM allocating dir handle for %s", name);
+    return NULL;
+  }
+
+  handle->dir_id = dir_id;
+  handle->pos = 0;
+  ESP_LOGV(TAG, "Opened dir '%s' (#%d, %d items)", pfs_dirs[dir_id]->name,
+           dir_id, pfs_dirs[dir_id]->itemscount);
+  return (DIR *)handle;
 }
+
 
 struct dirent *vfs_pfs_readdir(DIR *pdir) {
   assert(pdir);
-  pfs_dir_t *dir = (pfs_dir_t *)pdir;
-  if (pfs_dirs[dir->dir_id] == NULL) {
-    ESP_LOGE(TAG, "Invalid index #%d", dir->dir_id);
+  vfs_pfs_dir_handle_t *handle = (vfs_pfs_dir_handle_t *)pdir;
+
+  if (handle->dir_id < 0 || handle->dir_id >= pfs_max_items ||
+      pfs_dirs[handle->dir_id] == NULL ||
+      pfs_dirs[handle->dir_id]->name == NULL) {
+    ESP_LOGE(TAG, "Invalid dir handle #%d", handle->dir_id);
     return NULL;
-  } else {
-    ESP_LOGV(TAG, "Reading dir #%d (path='%s', %d items)", dir->dir_id,
-             dir->name, dir->itemscount);
   }
-  struct dirent *tmp = pfs_readdir(pfs_dirs[dir->dir_id]);
-  return tmp;
+
+  pfs_dir_t *dir = pfs_dirs[handle->dir_id];
+  while (handle->pos < dir->itemscount) {
+    struct dirent *item = dir->items[handle->pos++];
+    if (item != NULL) {
+      memcpy(&handle->current_entry, item, sizeof(struct dirent));
+      return &handle->current_entry;
+    }
+  }
+  return NULL;
 }
 
-int vfs_pfs_closedir(DIR *pdir) {
-  assert(pdir);
-  pfs_dir_t *dir = (pfs_dir_t *)pdir;
-
-  if (pfs_dirs[dir->dir_id] == NULL) {
-    ESP_LOGE(TAG, "Attempting to close unknown dir #%d", dir->dir_id);
-    return -1;
+int vfs_pfs_readdir_r(DIR *pdir, struct dirent *entry,
+                      struct dirent **out_dirent) {
+  struct dirent *res = vfs_pfs_readdir(pdir);
+  if (res == NULL) {
+    *out_dirent = NULL;
+    return 0;
   }
-  pfs_closedir(pfs_dirs[dir->dir_id]);
+  memcpy(entry, res, sizeof(struct dirent));
+  *out_dirent = entry;
   return 0;
 }
 
 long vfs_pfs_telldir(DIR *pdir) {
-  pfs_dir_t *dir = (pfs_dir_t *)pdir;
-  return dir->pos;
+  assert(pdir);
+  vfs_pfs_dir_handle_t *handle = (vfs_pfs_dir_handle_t *)pdir;
+  return handle->pos;
+}
+
+void vfs_pfs_seekdir(DIR *pdir, long offset) {
+  assert(pdir);
+  vfs_pfs_dir_handle_t *handle = (vfs_pfs_dir_handle_t *)pdir;
+  handle->pos = (offset < 0) ? 0 : (int)offset;
+}
+
+int vfs_pfs_closedir(DIR *pdir) {
+  assert(pdir);
+  free(pdir);
+  return 0;
 }
 
 size_t vfs_pfs_ftell(FILE *stream) { return pfs_ftell((pfs_file_t *)stream); }
@@ -1476,24 +1625,28 @@ esp_err_t esp_vfs_pfs_register(const esp_vfs_pfs_conf_t *conf) {
   assert(conf->base_path);
   assert(conf->partition_label);
 
-  esp_vfs_t vfs_pfs = {.flags = ESP_VFS_FLAG_DEFAULT,
-                       .open = &vfs_pfs_fopen,
-                       .read = &vfs_pfs_read,
-                       .write = &vfs_pfs_write,
-                       .close = &vfs_pfs_close,
-                       .fsync = &vfs_pfs_fsync,
-                       //.ftell       = &vfs_pfs_ftell, // you wish
-                       .fstat = &vfs_pfs_fstat,
-                       .stat = &vfs_pfs_stat,
-                       .lseek = &vfs_pfs_lseek,
-                       .unlink = &vfs_pfs_unlink,
-                       .rename = &vfs_pfs_rename,
-                       .mkdir = &vfs_pfs_mkdir,
-                       .rmdir = &vfs_pfs_rmdir,
-                       .opendir = &vfs_pfs_opendir,
-                       .readdir = &vfs_pfs_readdir,
-                       .closedir = &vfs_pfs_closedir,
-                       .telldir = &vfs_pfs_telldir};
+  esp_vfs_t vfs_pfs = {
+    .flags = ESP_VFS_FLAG_DEFAULT,
+    .open = &vfs_pfs_fopen,
+    .read = &vfs_pfs_read,
+    .write = &vfs_pfs_write,
+    .close = &vfs_pfs_close,
+    .fsync = &vfs_pfs_fsync,
+    //.ftell       = &vfs_pfs_ftell, // you wish
+    .fstat = &vfs_pfs_fstat,
+    .stat = &vfs_pfs_stat,
+    .lseek = &vfs_pfs_lseek,
+    .unlink = &vfs_pfs_unlink,
+    .rename = &vfs_pfs_rename,
+    .mkdir = &vfs_pfs_mkdir,
+    .rmdir = &vfs_pfs_rmdir,
+    .opendir = &vfs_pfs_opendir,
+    .readdir = &vfs_pfs_readdir,
+    .readdir_r = &vfs_pfs_readdir_r,
+    .seekdir = &vfs_pfs_seekdir,
+    .closedir = &vfs_pfs_closedir,
+    .telldir = &vfs_pfs_telldir
+  };
 
   esp_err_t err = esp_vfs_register(conf->base_path, &vfs_pfs, NULL);
 

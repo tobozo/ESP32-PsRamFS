@@ -111,6 +111,28 @@ bool F_PSRam::format(bool full_wipe, char* partitionLabel)
 }
 
 
+bool F_PSRam::createFile(const char* path, const uint8_t*data, size_t len)
+{
+  if( len+1 > freeBytes() ) {
+    log_e("Not enough space left");
+    return false;
+  }
+  bool ret = false;
+  File f = PSRamFS.open(path, "w");
+  if( f ) {
+    if( f.write(data, len) == len ) {
+      ret = true;
+    } else {
+      log_e("Unable to write %d bytes in file", len);
+    }
+    f.close();
+  } else {
+    log_e("Unable to create file for writing");
+  }
+  return ret;
+}
+
+
 size_t F_PSRam::totalBytes()
 {
   return pfs_get_partition_size();
@@ -150,7 +172,7 @@ size_t F_PSRam::freeBytes()
 bool F_PSRam::exists(const char* path)
 {
   File f = open(path, "r");
-  return (f == true) && !f.isDirectory();
+  return (f == true);
 }
 
 

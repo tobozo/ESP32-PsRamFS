@@ -73,6 +73,16 @@ typedef struct _pfs_dir_t
   struct dirent ** items; // collection of items (file or dir) in that directory
 } pfs_dir_t;
 
+// Per-open-handle directory cursor (keeps ESP-IDF DIR header at offset 0)
+typedef struct {
+  uint16_t dd_vfs_idx;
+  uint16_t dd_rsv;
+  int dir_id;
+  int pos;
+  struct dirent current_entry;
+} vfs_pfs_dir_handle_t;
+
+
 // Seek modes
 typedef enum
 {

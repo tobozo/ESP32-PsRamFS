@@ -51,6 +51,7 @@ namespace fs
       bool exists(const char* path);
       bool exists(const String& path);
       bool setPartitionSize(size_t size_bytes);
+      bool createFile(const char* path, const uint8_t*data, size_t len);
       virtual void **getFiles();
       virtual void **getFolders();
       virtual size_t getFilesCount();

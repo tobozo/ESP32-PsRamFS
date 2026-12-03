@@ -1,5 +1,5 @@
 // PSRamFS Example sketch
-#include "PSRamFS.h" // https://github.com/tobozo/ESP32-PsRamFS
+#include <PSRamFS.h> // https://github.com/tobozo/ESP32-PsRamFS
 
 // see https://github.com/espressif/arduino-esp32/commit/f6c9faf4daeff4ac6bcfafd55dbb1fb922b304ed
 const char* fs_file_path( fs::File *file ) {
@@ -18,103 +18,93 @@ const char* fs_file_path( fs::File *file ) {
 
 
 
-void listDir(fs::FS &fs, const char * dirname, int levels = -1 )
-{
+#define PFS_TEST_ASSERT(cond, msg)                                                 \
+  do {                                                                         \
+    if (!(cond)) {                                                             \
+      Serial.printf("[FAIL] %s (line %d)\n", msg, __LINE__);                   \
+      while (1)                                                                \
+        delay(100);                                                            \
+    } else {                                                                   \
+      Serial.printf("[PASS] %s\n", msg);                                       \
+    }                                                                          \
+  } while (0)
 
-  if( levels < 0 ) {
-    delay(100);
-    ESP_LOGW(TAG, "Listing directory: %s", dirname);
 
-    // still hacky, directory support is incomplete in the driver
-    struct PSRAMFILE
-    {
-      int file_id;
-      char * name;
-      char * bytes;
-      uint32_t size;
-      uint32_t memsize;
-      uint32_t index;
-      int dir_id;
-    };
-
-    struct PSRAMDIR
-    {
-      uint16_t dd_vfs_idx; /*!< VFS index, not to be used by applications */
-      uint16_t dd_rsv;     /*!< field reserved for future extension */
-      int    dir_id; // dir descriptor
-      char*  name;   // dir path
-      int    pos;    // position while reading dir (reset by opendir)
-      int    itemscount;
-      void*  parentdir;
-      void** dir_items;
-    };
-
-    PSRAMFILE ** myFiles = (PSRAMFILE **)PSRamFS.getFiles();
-    size_t myFilesCount = PSRamFS.getFilesCount();
-
-    if( myFiles != NULL ) {
-      if( myFilesCount > 0 ) {
-        for( int i=0; i<myFilesCount; i++ ) {
-          if( myFiles[i]->name != NULL ) {
-            ESP_LOGW(TAG, "File #%d : %s / %d / %d", i, myFiles[i]->name, myFiles[i]->size, myFiles[i]->index );
-          }
-        }
-      } else {
-        ESP_LOGW(TAG, "Directory empty");
-      }
-    }
-
-    PSRAMDIR ** myDirs = (PSRAMDIR**)PSRamFS.getFolders();
-
-    if( myDirs != NULL ) {
-      if( myFilesCount > 0 ) {
-        for( int i=0; i<myFilesCount; i++ ) {
-          if( myDirs[i]->name != NULL ) {
-            ESP_LOGW(TAG, "Dir #%d : '%s' has %d items", i, myDirs[i]->name, myDirs[i]->itemscount );
-          }
-        }
-      } else {
-        ESP_LOGW(TAG, "Directory empty");
-      }
-    }
-    return;
-  }
-
-  // keeping this for later, when directory support is acceptable
+void listDirRecursive(fs::FS &fs, const char *dirname, uint8_t levels,
+                      int &fileCount, int &dirCount, bool test=false) {
   File root = fs.open(dirname);
-  if(!root){
-    ESP_LOGE(TAG, "- failed to open directory");
-    return;
-  } else {
-    ESP_LOGV(TAG, "**** entering '%s' directory", dirname);
-  }
-  if(!root.isDirectory()){
-    ESP_LOGE(TAG, " - not a directory");
-    return;
-  } else {
-    //ESP_LOGD(TAG, "- '%s' directory seems valid", fs_file_path(&root) );
-  }
+  if( test )
+    PFS_TEST_ASSERT(root && root.isDirectory(), "Opened directory for traversal");
 
-  File file = root.openNextFile();
-
-  if( !file ) {
-    ESP_LOGV(TAG, " - directory empty");
-  }
-
-  while(file){
-    if(file.isDirectory()){
-      ESP_LOGD(TAG, "  DIR : %s",  fs_file_path(&file));
-      if(levels){
-        listDir(fs, fs_file_path(&file), levels -1);
+  File entry = root.openNextFile();
+  while (entry) {
+    if (entry.isDirectory()) {
+      dirCount++;
+      Serial.printf("  [DIR ] %s\n", entry.path());
+      if (levels > 0) {
+        // Tests per-handle iterator isolation (opening nested dir inside loop)
+        listDirRecursive(fs, entry.path(), levels - 1, fileCount, dirCount, test);
       }
     } else {
-      ESP_LOGD(TAG, "  FILE: %s\t%d", fs_file_path(&file), file.size());
+      fileCount++;
+      Serial.printf("  [FILE] %s (%u bytes)\n", entry.path(), entry.size());
     }
-    file = root.openNextFile();
+    entry = root.openNextFile();
   }
-
-  ESP_LOGV(TAG, "**** leaving directory");
 }
+
+void runDirectoryTests() {
+  Serial.println("\n=== Starting ESP32-PsRamFS Directory Tests ===");
+
+  // 1. Mount filesystem
+  PFS_TEST_ASSERT(PSRamFS.begin(true), "Mount PSRamFS");
+
+  // 2. Create directories & test path normalization (trailing/double slashes)
+  PFS_TEST_ASSERT(PSRamFS.mkdir("/alpha"), "mkdir /alpha");
+  PFS_TEST_ASSERT(PSRamFS.mkdir("/alpha/beta"), "mkdir /alpha/beta");
+  PFS_TEST_ASSERT(PSRamFS.exists("/alpha"), "exists(/alpha) is true");
+  PFS_TEST_ASSERT(PSRamFS.exists("/alpha/"), "exists(/alpha/) with trailing slash");
+  PFS_TEST_ASSERT(PSRamFS.exists("//alpha//beta"), "exists(//alpha//beta) normalized");
+
+  // 3. Verify isDirectory() vs regular files
+  File d = PSRamFS.open("/alpha");
+  PFS_TEST_ASSERT(d && d.isDirectory(), "open('/alpha').isDirectory() == true");
+  d.close();
+
+  File f1 = PSRamFS.open("/alpha/one.txt", "w");
+  PFS_TEST_ASSERT(f1 && !f1.isDirectory(), "Create /alpha/one.txt");
+  f1.print("hello");
+  f1.close();
+
+  File f2 = PSRamFS.open("/alpha/beta/two.txt", "w");
+  PFS_TEST_ASSERT(f2 && !f2.isDirectory(), "Create /alpha/beta/two.txt");
+  f2.print("world");
+  f2.close();
+
+  // 4. Test recursive openNextFile() & readdir_r()
+  int files = 0, dirs = 0;
+  listDirRecursive(PSRamFS, "/", 3, files, dirs, true);
+  PFS_TEST_ASSERT(dirs == 2, "Recursive scan found 2 directories (/alpha, /alpha/beta)");
+  PFS_TEST_ASSERT(files == 2, "Recursive scan found 2 files (one.txt, two.txt)");
+
+  // 5. Test directory rename & child path rewriting
+  PFS_TEST_ASSERT(PSRamFS.rename("/alpha", "/renamed"), "Rename /alpha -> /renamed");
+  PFS_TEST_ASSERT(!PSRamFS.exists("/alpha"), "Old path /alpha no longer exists");
+  PFS_TEST_ASSERT(PSRamFS.exists("/renamed/one.txt"), "Child file /renamed/one.txt updated");
+  PFS_TEST_ASSERT(PSRamFS.exists("/renamed/beta/two.txt"), "Nested file /renamed/beta/two.txt updated");
+
+  // 6. Test rmdir() enforcement (must fail when non-empty, succeed when empty)
+  PFS_TEST_ASSERT(!PSRamFS.rmdir("/renamed/beta"), "rmdir fails on non-empty directory");
+  PFS_TEST_ASSERT(PSRamFS.remove("/renamed/beta/two.txt"), "Remove /renamed/beta/two.txt");
+  PFS_TEST_ASSERT(PSRamFS.rmdir("/renamed/beta"), "rmdir succeeds after emptying /renamed/beta");
+
+  // Clean up remaining items
+  PFS_TEST_ASSERT(PSRamFS.remove("/renamed/one.txt"), "Remove /renamed/one.txt");
+  PFS_TEST_ASSERT(PSRamFS.rmdir("/renamed"), "rmdir /renamed");
+
+  Serial.println("=== All Directory Tests Passed! ===");
+}
+
 
 
 
@@ -132,9 +122,7 @@ size_t getFileSize(fs::FS &fs, const char * path)
 
 
 
-
-
-void readFile(fs::FS &fs, const char * path)
+bool readFile(fs::FS &fs, const char * path)
 {
   delay(100);
   ESP_LOGW(TAG, "Will open file for reading: %s", path);
@@ -142,7 +130,7 @@ void readFile(fs::FS &fs, const char * path)
   File file = fs.open(path);
   if(!file || file.isDirectory()){
     ESP_LOGE(TAG, "Failed to open file for reading : %s", path);
-    return;
+    return false;
   }
 
   if( !file.available() ) {
@@ -159,8 +147,7 @@ void readFile(fs::FS &fs, const char * path)
       char a = file.read();
       Serial.write( a );
       if( lastPosition == position ) { // uh-oh
-        Serial.println("Halting");
-        while(1);
+        return false;
         break;
       } else {
         lastPosition = position;
@@ -170,11 +157,12 @@ void readFile(fs::FS &fs, const char * path)
   Serial.println("\n");
   file.close();
   ESP_LOGW(TAG, "Read done: %s", path);
+  return true;
 }
 
 
 
-void writeFile(fs::FS &fs, const char * path, const char * message)
+bool writeFile(fs::FS &fs, const char * path, const char * message)
 {
   delay(100);
 
@@ -184,7 +172,7 @@ void writeFile(fs::FS &fs, const char * path, const char * message)
 
   if(!file){
     ESP_LOGE(TAG, "Failed to open file %s for writing", path);
-    return;
+    return false;
   } else {
     ESP_LOGD(TAG, "Truncated file: %s", path);
   }
@@ -192,15 +180,16 @@ void writeFile(fs::FS &fs, const char * path, const char * message)
     ESP_LOGD(TAG, "- data written");
   } else {
     ESP_LOGE(TAG, "- write failed\n");
+    return false;
   }
   file.close();
   ESP_LOGW(TAG, "Write done: %s", path);
-
+  return true;
 }
 
 
 
-void appendFile(fs::FS &fs, const char * path, const char * message)
+bool appendFile(fs::FS &fs, const char * path, const char * message)
 {
   delay(100);
 
@@ -209,46 +198,52 @@ void appendFile(fs::FS &fs, const char * path, const char * message)
   File file = fs.open(path, FILE_APPEND);
   if(!file){
     ESP_LOGE(TAG, "- failed to open file for appending");
-    return;
+    return false;
   }
   if( file.write( (const uint8_t*)message, strlen(message)+1 ) ){
     ESP_LOGD(TAG, "- message appended");
   } else {
     ESP_LOGE(TAG, "- append failed\n");
+    return false;
   }
   file.close();
   ESP_LOGW(TAG, "Appending done: %s", path);
+  return true;
 }
 
 
 
-void renameFile(fs::FS &fs, const char * path1, const char * path2)
+bool renameFile(fs::FS &fs, const char * path1, const char * path2)
 {
   delay(100);
   ESP_LOGW(TAG, "Renaming file %s to %s\r\n", path1, path2);
   if (fs.rename(path1, path2)) {
     ESP_LOGD(TAG, "- file renamed");
+    return true;
   } else {
     ESP_LOGE(TAG, "- rename failed");
   }
+  return false;
 }
 
 
 
-void deleteFile(fs::FS &fs, const char * path)
+bool deleteFile(fs::FS &fs, const char * path)
 {
   delay(100);
   ESP_LOGW(TAG, "Deleting file: %s\r\n", path);
   if(fs.remove(path)){
     ESP_LOGD(TAG, "- file deleted");
+    return true;
   } else {
     ESP_LOGE(TAG, "- delete failed");
   }
+  return false;
 }
 
 
 
-void testFileIO(fs::FS &fs, const char * path)
+bool testFileIO(fs::FS &fs, const char * path)
 {
   delay(100);
   ESP_LOGW(TAG, "Testing file I/O with %s\r\n", path);
@@ -258,7 +253,7 @@ void testFileIO(fs::FS &fs, const char * path)
   File file = fs.open(path, FILE_WRITE);
   if(!file){
     ESP_LOGE(TAG, "- failed to open file for writing");
-    return;
+    return false;
   }
 
   size_t i;
@@ -304,19 +299,21 @@ void testFileIO(fs::FS &fs, const char * path)
     file2.close();
   } else {
     ESP_LOGE(TAG, "- failed to open file for reading");
+    return false;
   }
+  return true;
 }
 
 
 size_t lastCursor = 0;
 
-void seekLog( fs::File &file, const char* strref, size_t offset, int mode = 0 )
+bool seekLog( fs::File &file, const char* strref, size_t offset, int mode = 0 )
 {
   size_t index = offset;
   size_t len = strlen(strref);
   if( ! file.seek( index, (fs::SeekMode)mode ) ) {
     ESP_LOGD(TAG, "Seek call failed at (maybe unrealistic) offset %d using mode %d", index, mode );
-    //return;
+    return false;
   }
   char a = file.read();
 
@@ -344,6 +341,7 @@ void seekLog( fs::File &file, const char* strref, size_t offset, int mode = 0 )
     default:
       // uh-oh
       ESP_LOGE(TAG, "Bad mode value: %d, halting", mode);
+      return false;
       while(1);
   }
 
@@ -351,17 +349,19 @@ void seekLog( fs::File &file, const char* strref, size_t offset, int mode = 0 )
 
   if( a != strref[index] ) {
     ESP_LOGE(TAG, "Seek test error at offset %d / mode %d / index %d, expected 0x%02x '%s', got 0x%02x '%s'", offset, mode, index, strref[index], String(strref[index]).c_str(), a, String(a).c_str() );
+    return false;
   } else {
-    ESP_LOGW(TAG, "Seek test success at offset %d / mode %d, current index=%d", offset, mode, index );
+    ESP_LOGD(TAG, "Seek test success at offset %d / mode %d, current index=%d", offset, mode, index );
   }
 
   lastCursor = index;
 
+  return true;
 }
 
 
 
-void testSeek(fs::FS &fs)
+bool testSeek(fs::FS &fs)
 {
   char message[] = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789";
   const char* path = "/test-seek.txt";
@@ -372,7 +372,7 @@ void testSeek(fs::FS &fs)
   File file = fs.open(path, "r+");
   if(!file || file.isDirectory()){
     ESP_LOGE(TAG, "Failed to open file for reading : %s", path);
-    return;
+    return false;
   }
 
   // success tests
@@ -396,6 +396,7 @@ void testSeek(fs::FS &fs)
     ESP_LOGD(TAG, "seek(seek_cur) successfully found EOF" );
   } else {
     ESP_LOGE(TAG, "seek(seek_cur) failed to find EOF" );
+    return false;
   }
 
   for(int i=0;i<30;i++) {
@@ -415,6 +416,8 @@ void testSeek(fs::FS &fs)
   }
 
   file.close();
+
+  return true;
 }
 
 
@@ -423,6 +426,7 @@ void setup()
   Serial.begin(115200);
   Serial.setDebugOutput(true);
   Serial.println();
+  delay(2000);
 
   #ifdef UNIT_TESTS
     // - testing the vfs layer from pfs.c
@@ -451,76 +455,73 @@ void setup()
   ESP_LOGD(TAG, "Total space: %10u", PSRamFS.totalBytes());
   ESP_LOGD(TAG, "Free space: %10u", PSRamFS.freeBytes());
 
-  listDir(PSRamFS, "/");
 
-  testSeek(PSRamFS);
+  runDirectoryTests();
+  // return;
 
-  writeFile(PSRamFS, "/blah.txt", "BLAH !");
+  int files = 0, dirs = 0;
+  listDirRecursive(PSRamFS, "/", 10, files, dirs);
+
+  PFS_TEST_ASSERT(testSeek(PSRamFS), "Seek test");
+
+  PFS_TEST_ASSERT(writeFile(PSRamFS, "/blah.txt", "BLAH !"), "Write to /blah.txt");
 
   ESP_LOGD(TAG, "FileSize: %d", getFileSize(PSRamFS, "/blah.txt") );
 
 
-  writeFile(PSRamFS, "/oops.ico", "???????????????");
+  PFS_TEST_ASSERT(writeFile(PSRamFS, "/oops.ico", "???????????????"), "Write to /oops.ico");
 
-  listDir(PSRamFS, "/");
+  listDirRecursive(PSRamFS, "/", 10, files, dirs);
 
-  writeFile(PSRamFS, "/hello.txt", "Hello ");
-  appendFile(PSRamFS, "/hello.txt", "World!");
-  readFile(PSRamFS, "/hello.txt");
+  PFS_TEST_ASSERT(writeFile(PSRamFS, "/hello.txt", "Hello "), "Overwrite existing file");
+  PFS_TEST_ASSERT(appendFile(PSRamFS, "/hello.txt", "World!"), "Append to existing file");
+  PFS_TEST_ASSERT(readFile(PSRamFS, "/hello.txt"), "Read modified file");
 
-  listDir(PSRamFS, "/");
+  listDirRecursive(PSRamFS, "/", 10, files, dirs);
 
-  renameFile(PSRamFS, "/hello.txt", "/foo.txt");
-  readFile(PSRamFS, "/foo.txt");
-  deleteFile(PSRamFS, "/foo.txt");
+  PFS_TEST_ASSERT(renameFile(PSRamFS, "/hello.txt", "/foo.txt"), "Rename file");
+  PFS_TEST_ASSERT(readFile(PSRamFS, "/foo.txt"), "Read renamed file");
+  PFS_TEST_ASSERT(deleteFile(PSRamFS, "/foo.txt"), "Delete renamed file");
 
-  listDir(PSRamFS, "/");
+  listDirRecursive(PSRamFS, "/", 10, files, dirs);
 
-  testFileIO(PSRamFS, "/test.txt");
+  PFS_TEST_ASSERT(testFileIO(PSRamFS, "/test.txt"), "Test file i/o");
 
   if( PSRamFS.mkdir("/") ) { // should fail
-    ESP_LOGE(TAG, "Root dir should already exist !");
+    ESP_LOGE(TAG, "Shouldn't root dir creation fail?");
   }
-  if( ! PSRamFS.mkdir("/blah") ) { // should succeed
-    ESP_LOGE(TAG, "Failed to create directory");
-  }
-  PSRamFS.mkdir("/blah/whoops"); // should succeed
-  PSRamFS.mkdir("/blah/whoops/zilch"); // should succeed
-  PSRamFS.mkdir("/blah/bummer"); // should succeed
-  PSRamFS.mkdir("/blah/whoops/splat"); // should succeed
-  PSRamFS.mkdir("/some/very/deep/folder/structure"); // should it fail or create subdirs ?
-  writeFile(PSRamFS, "/this/folder/does/not/exist/yet/goodbye.txt", "you say hello, I say goodbye"); // should succeed and create all subfolders
-  writeFile(PSRamFS, "/this/folder/does/partially/exist/goodbye.txt", "you say hello, I say goodbye"); // should succeed and create all subfolders
-  appendFile(PSRamFS, "/this/folder/does/partially/exist/goodbye.txt", " hasta la vista");
+  PFS_TEST_ASSERT(PSRamFS.mkdir("/blah"), "Create /blah dir");
+  PFS_TEST_ASSERT(PSRamFS.mkdir("/blah/whoops"), "Create /blah/whoops dir");
+  PFS_TEST_ASSERT(PSRamFS.mkdir("/blah/whoops/zilch"), "Create /blah/whoops/zilch dir");
+  PFS_TEST_ASSERT(PSRamFS.mkdir("/blah/bummer"), "Create /blah/bummer dir");
+  PFS_TEST_ASSERT(PSRamFS.mkdir("/blah/whoops/splat"), "Create /blah/whoops/splat dir");
+  PFS_TEST_ASSERT(!PSRamFS.mkdir("/some/very/deep/folder/structure"), "Try to create orphan dir"); // should fail
+  PFS_TEST_ASSERT(writeFile(PSRamFS, "/this/folder/does/not/exist/yet/goodbye.txt", "you say hello, I say goodbye"), "File creation with implicit dir creation");
+  PFS_TEST_ASSERT(writeFile(PSRamFS, "/this/folder/does/partially/exist/goodbye.txt", "you say hello, I say goodbye"), "File creation with explicit dir creation");
+  PFS_TEST_ASSERT(appendFile(PSRamFS, "/this/folder/does/partially/exist/goodbye.txt", " hasta la vista"), "Append to file");
 
-  PSRamFS.rmdir("/blah/whoops/splat"); // should succeed
+  PFS_TEST_ASSERT(PSRamFS.rmdir("/blah/whoops/splat"), "Remove splat dir");
 
-  PSRamFS.rmdir("/this/folder/does"); // should fail (directory not empty, contains 1 subdir)
-  PSRamFS.rmdir("/this/folder/does/not/exist/yet"); // should fail (directory not empty, contains 1 file)
-  deleteFile(PSRamFS, "/this/folder/does/not/exist/yet/goodbye.txt");
-  PSRamFS.rmdir("/this/folder/does/not/exist/yet"); // should now succeed
+  PFS_TEST_ASSERT(!PSRamFS.rmdir("/this/folder/does"), "Removal of non-empty dir"); // should fail (directory not empty, contains 1 subdir)
+  PFS_TEST_ASSERT(!PSRamFS.rmdir("/this/folder/does/not/exist/yet"), "Removal of non-existing dir (1)"); // should fail (directory not empty, contains 1 file)
+  PFS_TEST_ASSERT(deleteFile(PSRamFS, "/this/folder/does/not/exist/yet/goodbye.txt"), "Delete file");
+  PFS_TEST_ASSERT(PSRamFS.rmdir("/this/folder/does/not/exist/yet"), "Removal of implicitely created dir"); // should now succeed
 
-  PSRamFS.rmdir("/this/folder/was/never/created"); // should fail
+  PFS_TEST_ASSERT(!PSRamFS.rmdir("/this/folder/was/never/created"), "Removal of non-existing dir (2)"); // should fail
 
-  PSRamFS.rename("/this/folder/does/not", "/this/folder/does/really" );
+  PFS_TEST_ASSERT(PSRamFS.rename("/this/folder/does/not", "/this/folder/does/really" ), "Renaming folder");
 
   ESP_LOGD(TAG, "Free space: %10u\n", PSRamFS.freeBytes());
 
-  listDir(PSRamFS, "/");
-
+  listDirRecursive(PSRamFS, "/", 10, files, dirs);
 
   deleteFile(PSRamFS, "/test.txt");
 
-
-  //listDir(PSRamFS, "/");
-
-
-  listDir(PSRamFS, "/", 10);
-
-  ESP_LOGD(TAG,  "Test complete" );
+  listDirRecursive(PSRamFS, "/", 10, files, dirs);
 
   PSRamFS.end();
 
+  Serial.println("=== All Tests Passed! ===");
 
 }
 
