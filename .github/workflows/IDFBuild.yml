@@ -42,7 +42,7 @@ jobs:
     - name: Setup matrix
       id: set-matrix
       run: |
-        matrix=`php .github/scripts/esp-idf-versions.php`
+        matrix=`php .github/scripts/esp-idf-versions.php targets=esp32,esp32c3,esp32s3,esp32p4`
         # echo $matrix | jq # debug
         matrix="${matrix//'%'/'%25'}" # escape percent entities
         matrix="${matrix//$'\n'/''}"  # remove lf
@@ -91,6 +91,15 @@ jobs:
           if [[ ! -f "build/merged-binary.bin" ]]; then echo "qemu=false" >> $GITHUB_OUTPUT; echo "No merged bin found"; exit 0; fi
           echo "idf_board=$idf_board" >> $GITHUB_OUTPUT
           if [[ "$idf_board" =~ ^esp32(c3|s3)?$ ]]; then echo "qemu=true" >> $GITHUB_OUTPUT; echo "QEMU=true"; else echo "qemu=false" >> $GITHUB_OUTPUT; echo "QEMU=false"; fi
+
+
+      - name: Run ESP32 project in esp-emulator
+        if: steps.idfbuild.outputs.qemu == 'true'
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/espressif/esp-emulator/main/install.sh | sh
+
+          esp-emu --chip ${{ steps.idfbuild.outputs.idf_board}} --timeout 10s --exit-on "Returned from app_main" --firmware build/merged-binary.bin
+
 
       # - name: Run ESP32 project in QEmu
       #   if: steps.idfbuild.outputs.qemu == 'true'
