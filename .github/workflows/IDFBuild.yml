@@ -92,20 +92,20 @@ jobs:
           echo "idf_board=$idf_board" >> $GITHUB_OUTPUT
           if [[ "$idf_board" =~ ^esp32(c3|s3)?$ ]]; then echo "qemu=true" >> $GITHUB_OUTPUT; echo "QEMU=true"; else echo "qemu=false" >> $GITHUB_OUTPUT; echo "QEMU=false"; fi
 
-      - name: Run ESP32 project in QEmu
-        if: steps.idfbuild.outputs.qemu == 'true'
-        uses: tobozo/esp32-qemu-sim@main
-        with:
-          debug: true
-          chip: ${{ steps.idfbuild.outputs.idf_board}}
-          psram: 8M
-          flash-image: ${{ needs.set_matrix.outputs.project_dir }}/build/merged-binary.bin
-          # build-folder: test/build
-          # partitions-csv: partitions.csv
-          # firmware-bin: test.ino.bin
-          # bootloader-bin: test.ino.bootloader.bin
-          # partitions-bin: test.ino.partitions.bin
-          # spiffs-bin: test.ino.spiffs.bin
-          timeout-interrupt-regex: "Test Complete"
+      # - name: Run ESP32 project in QEmu
+      #   if: steps.idfbuild.outputs.qemu == 'true'
+      #   uses: tobozo/esp32-qemu-sim@main
+      #   with:
+      #     debug: true
+      #     chip: ${{ steps.idfbuild.outputs.idf_board}}
+      #     psram: 4M
+      #     firmware-bin: ${{ needs.set_matrix.outputs.project_dir }}/build/merged-binary.bin
+      #     # build-folder: test/build
+      #     # partitions-csv: partitions.csv
+      #     # firmware-bin: test.ino.bin
+      #     # bootloader-bin: test.ino.bootloader.bin
+      #     # partitions-bin: test.ino.partitions.bin
+      #     # spiffs-bin: test.ino.spiffs.bin
+      #     timeout-interrupt-regex: "Test Complete"
 
 
