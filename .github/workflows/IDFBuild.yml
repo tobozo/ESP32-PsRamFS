@@ -92,7 +92,7 @@ jobs:
           ls build/ -la
           if [[ ! -f "build/merged-binary.bin" ]]; then exit 0; fi
           # idf v5.4 and 5.3 only use esp32p4 chip rev v1, which esp-emu doesn't handle
-          if [[ "$idf_board" == "esp32p4" ]] && [[ "$idf_version" == "5.4*" || "$idf_version" == "5.3*" ]]; then exit0; fi
+          if [[ "$idf_board" == "esp32p4" ]] && [[ "$idf_version" == 5.4* || "$idf_version" == 5.3* ]]; then exit0; fi
           echo "idf_board=$idf_board" >> $GITHUB_OUTPUT
           if [[ "$idf_board" =~ ^esp32(c5|s3|s31|p4)?$ ]]; then echo "qemu=true" >> $GITHUB_OUTPUT; echo "QEMU=true"; else echo "qemu=false" >> $GITHUB_OUTPUT; echo "QEMU=false"; fi
 
