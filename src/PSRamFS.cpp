@@ -39,12 +39,17 @@ F_PSRam::F_PSRam(FSImplPtr impl)
 {}
 
 
-bool F_PSRam::begin(bool formatOnFail, const char * basePath, uint8_t maxOpenFiles, const char * partitionLabel)
+bool F_PSRam::begin(bool formatOnFail, const char * basePath, uint16_t _maxEntities, const char * partitionLabel)
 {
   if( pfs_get_files() != NULL ) {
     log_w("Filesystem already mounted");
     return true;
   }
+
+  if( _maxEntities > 0 )
+    maxEntities = _maxEntities;
+
+  pfs_set_max_items(maxEntities);
 
   if (!psramInit() ){
     log_w("No psram found, using heap");
@@ -171,8 +176,11 @@ size_t F_PSRam::freeBytes()
 
 bool F_PSRam::exists(const char* path)
 {
-  File f = open(path, "r");
-  return (f == true);
+  static File f;
+  f = open(path, "r");
+  bool ret = (f == true);
+  f.close();
+  return ret;
 }
 
 

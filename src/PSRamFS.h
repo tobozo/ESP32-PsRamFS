@@ -34,6 +34,13 @@
 #define FPSRAM_PARTITION_LABEL "psram"
 #define FPSRAM_PARTITION_SIZE 0.5 // fraction of total psram free when begin() is called
 
+// prealloc for files and folders
+#if defined CONFIG_SPIRAM_SUPPORT || defined BOARD_HAS_PSRAM
+  #define FPSRAM_MAX_ITEMS 256
+#else
+  #define FPSRAM_MAX_ITEMS 16
+#endif
+
 
 namespace fs
 {
@@ -42,7 +49,7 @@ namespace fs
   {
     public:
       F_PSRam(FSImplPtr impl);
-      bool begin(bool formatOnFail=false, const char * basePath="/psram", uint8_t maxOpenFiles=10, const char * partitionLabel = (char*)FPSRAM_PARTITION_LABEL);
+      bool begin(bool formatOnFail=false, const char * basePath="/psram", uint16_t maxEntities=0, const char * partitionLabel = (char*)FPSRAM_PARTITION_LABEL);
       bool format(bool full_wipe = FPSRAM_WIPE_FULL, char* partitionLabel = (char*)FPSRAM_PARTITION_LABEL);
       size_t totalBytes();
       size_t usedBytes();
@@ -58,6 +65,7 @@ namespace fs
 
     private:
       size_t partitionSize = 0;
+      uint16_t maxEntities = FPSRAM_MAX_ITEMS;
   };
 
 }

@@ -143,8 +143,7 @@ uint32_t (*pfs_free_mem)(void);
 pfs_file_t **pfs_get_files();
 pfs_dir_t **pfs_get_dirs();
 int pfs_get_max_items();
-void pfs_set_max_items(
-    size_t max_items); // applies to both files and directories
+void pfs_set_max_items( size_t max_items); // applies to both files and directories
 size_t pfs_get_block_size();
 void pfs_set_block_size(
     size_t block_size); // smaller value = more calls to realloc()
@@ -165,8 +164,7 @@ int pfs_flags_conv(int m);
 int pfs_stat(const char *path, struct stat *stat_);
 pfs_file_t *pfs_fopen(const char *path, int flags, int mode);
 size_t pfs_fread(uint8_t *buf, size_t size, size_t count, pfs_file_t *stream);
-size_t pfs_fwrite(const uint8_t *buf, size_t size, size_t count,
-                  pfs_file_t *stream);
+size_t pfs_fwrite(const uint8_t *buf, size_t size, size_t count, pfs_file_t *stream);
 int pfs_fflush(pfs_file_t *stream);
 int pfs_fseek(pfs_file_t *stream, off_t offset, pfs_seek_mode mode);
 size_t pfs_ftell(pfs_file_t *stream);
@@ -296,20 +294,14 @@ int pfs_mkdirp(const char *from_filename) {
   }
   char *tmp_path = (char *)pfs_calloc(pathlen + 1, sizeof(char));
   if (tmp_path == NULL) {
-    ESP_LOGE(
-        TAG,
-        "[OOM?] Can't alloc %d bytes for creating recursive directories to %s",
-        pathlen, from_filename);
+    ESP_LOGE( TAG, "[OOM?] Can't alloc %d bytes for creating recursive directories to %s", pathlen, from_filename);
     return -1;
   }
   snprintf(tmp_path, pathlen + 1, "%s", from_filename);
 
   for (size_t i = 0; i < pathlen; i++) {
     if (!isprint((int)from_filename[i]) != 0) {
-      ESP_LOGW(
-          TAG,
-          "Non printable char detected in path %s at offset %d, setting null",
-          from_filename, i);
+      ESP_LOGW( TAG, "Non printable char detected in path %s at offset %d, setting null", from_filename, i);
       // return -1;
       tmp_path[i] = '\0';
       break;
@@ -324,8 +316,7 @@ int pfs_mkdirp(const char *from_filename) {
   char *dir_name = pfs_dirname(tmp_path);
 
   if (dir_name == NULL) {
-    ESP_LOGE(TAG, "pfs_dirname returned NULL when given %s speculated from %s",
-             tmp_path, from_filename);
+    ESP_LOGE(TAG, "pfs_dirname returned NULL when given %s speculated from %s", tmp_path, from_filename);
     free(tmp_path);
     return 0;
   }
@@ -339,8 +330,7 @@ int pfs_mkdirp(const char *from_filename) {
   int dir_id = pfs_find_dir(dir_name);
 
   if (dir_id < 0) {
-    ESP_LOGD(TAG, "Recursively creating %s subfolder(s) for path %s", dir_name,
-             tmp_path);
+    ESP_LOGD(TAG, "Recursively creating %s subfolder(s) for path %s", dir_name, tmp_path);
     dir_id = pfs_mkpath(dir_name);
   } else {
     ESP_LOGD(TAG, "Folder %s already exists for path %s", dir_name, tmp_path);
@@ -375,36 +365,44 @@ void pfs_set_alloc_functions() {
     pfs_psram_enabled = false;
   }
   if (pfs_psram_enabled) {
-    ESP_LOGD(TAG, "pfs will use psram");
+    ESP_LOGE(TAG, "pfs will auto use p_*alloc");
     pfs_malloc = p_malloc;
     pfs_realloc = p_realloc;
     pfs_calloc = p_calloc;
     pfs_free_mem = p_free;
-    pfs_set_max_items(256);
     pfs_set_block_size(4096);
   } else {
-    ESP_LOGD(TAG, "pfs will use heap by config");
+    ESP_LOGE(TAG, "pfs will use i_*alloc");
     pfs_malloc = i_malloc;
     pfs_realloc = i_realloc;
     pfs_calloc = i_calloc;
     pfs_free_mem = i_free;
-    pfs_set_max_items(16);
     pfs_set_block_size(512);
   }
 #else // ! BOARD_HAS_PSRAM
-  ESP_LOGD(TAG, "pfs will use malloc");
-  pfs_psram_enabled = false;
-  pfs_malloc = i_malloc;
-  pfs_realloc = i_realloc;
-  pfs_calloc = i_calloc;
-  pfs_free_mem = i_free;
-  #if defined CONFIG_SPIRAM_SUPPORT
-    pfs_set_max_items(256);
+
+  size_t psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+  if (psram_free > 0) {
+    pfs_psram_enabled = true;
+    ESP_LOGE(TAG, "pfs will use p_*alloc");
+    pfs_malloc = p_malloc;
+    pfs_realloc = p_realloc;
+    pfs_calloc = p_calloc;
+    pfs_free_mem = p_free;
     pfs_set_block_size(4096);
-  #else
-    pfs_set_max_items(16);
-    pfs_set_block_size(512);
-  #endif
+  } else {
+    ESP_LOGE(TAG, "pfs will use i_*alloc");
+    pfs_psram_enabled = false;
+    pfs_malloc = i_malloc;
+    pfs_realloc = i_realloc;
+    pfs_calloc = i_calloc;
+    pfs_free_mem = i_free;
+    #if defined CONFIG_SPIRAM_SUPPORT
+      pfs_set_block_size(4096);
+    #else
+      pfs_set_block_size(512);
+    #endif
+  }
 #endif
 }
 
@@ -433,7 +431,7 @@ void pfs_init(const char *partition_label) {
 
   pfs_files = (pfs_file_t **)pfs_calloc(pfs_max_items, sizeof(pfs_file_t *));
   if (pfs_files == NULL) {
-    ESP_LOGE(TAG, "Unable to init pfs, halting");
+    ESP_LOGE(TAG, "Unable to init pfs for %d items, halting", pfs_max_items);
     while (1)
       ;
   }
@@ -1236,16 +1234,13 @@ int pfs_dir_add_item(int dir_id, struct dirent *item) {
     return -1;
   int itemscount = pfs_dirs[dir_id]->itemscount;
   if (itemscount == 0) {
-    pfs_dirs[dir_id]->items =
-        (struct dirent **)pfs_malloc(sizeof(struct dirent *));
+    pfs_dirs[dir_id]->items = (struct dirent **)pfs_malloc(sizeof(struct dirent *));
     if (pfs_dirs[dir_id]->items == NULL) {
-      ESP_LOGE(TAG, "Can't alloc %d bytes for folderitem #%d",
-               sizeof(struct dirent *), dir_id);
+      ESP_LOGE(TAG, "Can't alloc %d bytes for dir item #%d", sizeof(struct dirent *), dir_id);
       return -1;
     }
   } else {
-    pfs_dirs[dir_id]->items = (struct dirent **)pfs_realloc(
-        pfs_dirs[dir_id]->items, sizeof(struct dirent *) * (itemscount + 1));
+    pfs_dirs[dir_id]->items = (struct dirent **)pfs_realloc( pfs_dirs[dir_id]->items, sizeof(struct dirent *) * (itemscount + 1));
   }
   pfs_dirs[dir_id]->items[itemscount] = item;
   pfs_dirs[dir_id]->itemscount++;
@@ -1257,15 +1252,13 @@ int pfs_dir_remove_item(int dir_id, int item_id, unsigned char d_type) {
     return -1;
 
   pfs_dir_t *dir = pfs_dirs[dir_id];
-  ESP_LOGD(TAG, "Folder '%s' (#%d) claims %d items (looking for #%d, type=%d)",
-           dir->name, dir_id, dir->itemscount, item_id, d_type);
+  ESP_LOGD(TAG, "Folder '%s' (#%d) claims %d items (looking for #%d, type=%d)", dir->name, dir_id, dir->itemscount, item_id, d_type);
 
   for (int i = 0; i < dir->itemscount; i++) {
     if (dir->items[i] != NULL) {
       if (dir->items[i]->d_ino == item_id &&
           dir->items[i]->d_type == d_type) {
-        ESP_LOGD(TAG, "Removing item '%s' (#%d)", dir->items[i]->d_name,
-                 item_id);
+        ESP_LOGD(TAG, "Removing item '%s' (#%d)", dir->items[i]->d_name, item_id);
         free(dir->items[i]);
         dir->items[i] = NULL;
 
