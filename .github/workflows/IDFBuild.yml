@@ -42,7 +42,7 @@ jobs:
     - name: Setup matrix
       id: set-matrix
       run: |
-        matrix=`php .github/scripts/esp-idf-versions.php targets=esp32,esp32c3,esp32s3,esp32p4`
+        matrix=`php .github/scripts/esp-idf-versions.php targets=esp32,esp32c5,esp32s3,esp32p4`
         # echo $matrix | jq # debug
         matrix="${matrix//'%'/'%25'}" # escape percent entities
         matrix="${matrix//$'\n'/''}"  # remove lf
