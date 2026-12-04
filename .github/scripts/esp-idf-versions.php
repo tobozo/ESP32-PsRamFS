@@ -57,7 +57,7 @@ $idf_boards     = []; // ['esp32', 'esp32s2', 'esp32s3', 'esp32c6', 'esp32c3', '
 
 if( $argc>1 ) {
 
-  echo sprintf("Got %d args".PHP_EOL, $argc);
+  //echo sprintf("Got %d args".PHP_EOL, $argc);
 
   foreach( $argv as $id => $arg )
   {
