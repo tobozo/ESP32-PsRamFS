@@ -82,6 +82,7 @@ jobs:
           source ~/esp/esp-idf/export.sh
           idf_fqbn="${{ matrix.esp-idf-fqbn }}"
           idf_board=${idf_fqbn%%@*}
+          idf_version=${idf_fqbn#*@}
           cd ${{ needs.set_matrix.outputs.project_dir }}
           idf.py set-target $idf_board
           # espressif changed from "merge_bin" to "merge-bin" along the way 🤡
@@ -89,7 +90,9 @@ jobs:
           [[ -f "skdconfig.defaults.$idf_board" ]] && sdk_config_default=";skdconfig.defaults.$idf_board" || sdk_config_default=""
           idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults$sdk_config_default" build $merge_bin
           ls build/ -la
-          if [[ ! -f "build/merged-binary.bin" ]]; then echo "qemu=false" >> $GITHUB_OUTPUT; echo "No merged bin found"; exit 0; fi
+          if [[ ! -f "build/merged-binary.bin" ]]; then exit 0; fi
+          # idf v5.4 and 5.3 only use esp32p4 chip rev v1, which esp-emu doesn't handle
+          if [[ "$idf_board" == "esp32p4" ]] && [[ "$idf_version" == "5.4*" || "$idf_version" == "5.3*" ]]; then exit0; fi
           echo "idf_board=$idf_board" >> $GITHUB_OUTPUT
           if [[ "$idf_board" =~ ^esp32(c5|s3|s31|p4)?$ ]]; then echo "qemu=true" >> $GITHUB_OUTPUT; echo "QEMU=true"; else echo "qemu=false" >> $GITHUB_OUTPUT; echo "QEMU=false"; fi
 
