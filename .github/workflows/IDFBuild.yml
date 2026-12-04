@@ -98,7 +98,7 @@ jobs:
         run: |
           curl -fsSL https://raw.githubusercontent.com/espressif/esp-emulator/main/install.sh | sh
 
-          esp-emu --chip ${{ steps.idfbuild.outputs.idf_board}} --timeout 10s --exit-on "Returned from app_main" --firmware ${{ needs.set_matrix.outputs.project_dir }}/build/merged-binary.bin
+          esp-emu --chip ${{ steps.idfbuild.outputs.idf_board}} --psram-size 4M --timeout 10s --exit-on "Returned from app_main" --firmware ${{ needs.set_matrix.outputs.project_dir }}/build/merged-binary.bin
 
 
       # - name: Run ESP32 project in QEmu
