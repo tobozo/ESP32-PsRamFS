@@ -86,7 +86,8 @@ jobs:
           idf.py set-target $idf_board
           # espressif changed from "merge_bin" to "merge-bin" along the way 🤡
           merge_bin=`idf.py --help | grep -oE 'merge[-_]bin' | sort -u`
-          idf.py build $merge_bin
+          [[ -f "skdconfig.defaults.$idf_board" ]] && sdk_config_default=";skdconfig.defaults.$idf_board" || sdk_config_default=""
+          idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults$sdk_config_default" build $merge_bin
           ls build/ -la
           if [[ ! -f "build/merged-binary.bin" ]]; then echo "qemu=false" >> $GITHUB_OUTPUT; echo "No merged bin found"; exit 0; fi
           echo "idf_board=$idf_board" >> $GITHUB_OUTPUT
