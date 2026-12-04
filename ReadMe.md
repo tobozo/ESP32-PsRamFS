@@ -19,8 +19,6 @@ It provides a `fs::FS` style filesystem using the psram of an ESP32-Wrover or an
 Some unit tests are available in the example folder, consider setting the debug output level
 to DEBUG to see what's happening.
 
-Directory support is still partial but the API is now vfs compliant.
-
 Usage
 -----
 
@@ -58,9 +56,6 @@ Hardware Requirements:
 
 Actually PSRam is optional, but strongly recommended.
 
-For very low memory situations that still require some abstraction to access file data,
-
-
 
 Tested on:
 ----------
@@ -74,10 +69,10 @@ Tested on:
 Known issues:
 ------------
 
-- Broken support for `file::position()`
-- Unimplemented `fs::open(dirname);` (fake support)
-- Partial support for `file::isDirectory();`
-- No support for `dir::openNextFile()`
+- [fixed] Broken support for `file::position()`
+- [fixed] Unimplemented `fs::open(dirname);` (fake support)
+- [fixed] Partial support for `file::isDirectory();`
+- [fixed] No support for `dir::openNextFile()`
 
 
 
